@@ -26,7 +26,7 @@ aside{width:180px;display:flex;flex-direction:column;gap:4px;align-items:center}
 .money{font-size:13px}
 .wrap{border-radius:50%;box-shadow:0 6px 0 #08293a,0 0 0 4px #ffd23f;position:relative;width:110px;height:110px;flex:none}
 .wrap:after{content:"▼";position:absolute;top:-6px;left:47px;color:#fff;text-shadow:0 2px 2px #000}
-#wheel{width:100%;height:100%;border-radius:50%;border:4px solid #fff;transition:transform 1.8s cubic-bezier(.15,.6,.15,1)}
+#wheel{width:100%;height:100%;border-radius:50%;border:4px solid #fff;transition:none}
 #wheel span{position:absolute;inset:3px;text-align:center;color:#fff;font-weight:bold;font-size:12px}
 #num{position:absolute;inset:33px;border-radius:50%;background:#fff;display:grid;place-items:center;font-size:20px}
 button{font-family:inherit;font-weight:bold;font-size:14px;border:0;border-radius:99px;padding:9px 16px;background:#ffd23f;color:#173042;box-shadow:0 3px 0 #a8820c;margin:3px}
@@ -37,9 +37,12 @@ button:disabled{opacity:.4}
 input{-webkit-user-select:text;user-select:text;font-size:16px;width:110px;padding:5px;margin:4px;border-radius:8px;border:3px solid;text-align:center}
 #rot{display:none;position:fixed;inset:0;background:#14506b;color:#fff;z-index:9;place-items:center;font-size:20px}
 @media(orientation:portrait){#rot{display:grid}}
+.wrap{touch-action:none}
+.wrap.big{position:fixed;left:calc(50% - 55px);top:calc(50% - 55px);transform:scale(2.5);z-index:6;box-shadow:0 0 0 4px #ffd23f,0 0 0 100vmax #000a}
+#hint{display:none;position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 6px);z-index:7;text-align:center;color:#fff;font-weight:bold;text-shadow:0 1px 3px #000;pointer-events:none}
 </style></head><body>
 <div id="app"><div id="board"><div id="cam"><div id="world"></div></div><div id="tools"><button id="out">－</button><button id="in">＋</button><button id="view">🗺 全体</button></div></div><aside><div id="ps"></div><div class="wrap"><div id="wheel"></div><div id="num">?</div></div><button id="spin">ルーレットを回す</button><button id="quit">最初から</button></aside></div>
-<div id="dlg"></div><div id="rot">📱 横向きにしてください</div>
+<div id="dlg"></div><div id="hint"></div><div id="rot">📱 横向きにしてください</div>
 <script>
 const $=s=>document.querySelector(s),sleep=t=>new Promise(r=>setTimeout(r,t)),R=n=>Math.floor(Math.random()*n),KEY='lifegame4';
 const COL=['#e8414f','#2878d0','#2ea44f','#f28c18'],yen=n=>(n<0?'借金 ':'')+Math.abs(n).toLocaleString()+'万円';
@@ -221,11 +224,32 @@ function render(){
 $('#ps').onclick=()=>{if(!busy&&G)ask('<h1>⭐ 職業の特技</h1>'+G.P.map(p=>`<b>${p.name}</b>：${p.job?p.job[0]+'　'+p.job[3]+'<br><small>'+riskText(p.job)+'</small>':'まだ仕事なし'}`).join('<br>'))};
 $('#board').onclick=e=>{const el=e.target.closest('.sq'),q=el&&G.B[el.dataset.n];if(q&&!busy)ask(`<h1>${q.i} ${q.s}</h1>${q.d||''}<br><b>${amt(q)}</b>`)};
 
-async function spin(){
- const n=1+R(10);rot=Math.ceil(rot/360)*360+1440-(36*n-18);
- $('#num').textContent='…';$('#wheel').style.transform=`rotate(${rot}deg)`;
- await sleep(1900);$('#num').textContent=n;await sleep(300);return n;
-}
+// スワイプの速さで回転量と時間が変わる
+function spin(){return new Promise(res=>{
+ const w=$('.wrap'),num=$('#num'),hint=$('#hint'),set=()=>$('#wheel').style.transform=`rotate(${rot}deg)`;
+ w.classList.add('big');num.textContent='👆';hint.style.display='block';hint.textContent='ルーレットを指で勢いよくスワイプ！';
+ const pos=e=>{const r=w.getBoundingClientRect();return{x:e.clientX-r.left-r.width/2,y:e.clientY-r.top-r.height/2,t:e.timeStamp}};
+ let path=null;
+ w.onpointerdown=e=>{w.setPointerCapture(e.pointerId);path=[pos(e)]};
+ w.onpointermove=e=>{if(!path)return;const a=path[path.length-1],c=pos(e);rot+=((Math.atan2(c.y,c.x)-Math.atan2(a.y,a.x))*180/Math.PI+540)%360-180;set();path.push(c)};
+ w.onpointercancel=()=>path=null;
+ w.onpointerup=e=>{
+  if(!path)return;
+  const c=pos(e),a=path.find(q=>c.t-q.t<120)||path[path.length-1];
+  const v=Math.hypot(c.x-a.x,c.y-a.y)/Math.max(16,c.t-a.t);
+  path=null;
+  if(v<.2){hint.textContent='弱すぎます。もっと勢いよく！';return}
+  w.onpointerdown=w.onpointermove=w.onpointerup=null;
+  const p=Math.min(v,3.5),dir=a.x*(c.y-a.y)-a.y*(c.x-a.x)<0?-1:1,T=1400+p*1100,D=dir*(p*T/3+R(360)),from=rot,t0=performance.now();
+  num.textContent='…';hint.textContent=`パワー ${Math.round(p/3.5*100)}%`;
+  const step=()=>{const k=Math.min(1,(performance.now()-t0)/T);rot=from+D*(1-(1-k)**3);set();
+   if(k<1)return requestAnimationFrame(step);
+   const n=Math.floor((-rot%360+360)%360/36)+1;num.textContent=n;
+   setTimeout(()=>{w.classList.remove('big');hint.style.display='none';res(n)},800)};
+  step();
+ };
+})}
+$('.wrap').onclick=()=>$('#spin').click();
 const has=(p,j)=>p.job?.[0]==j&&!p.done;
 async function perk(j,v,why,ex){for(const o of G.P)if(o!=ex&&has(o,j)){o.money+=v;await ask(`⭐ ${o.name}（${j}）の特技！<br>${why} +${v}万円`)}}
 async function walk(p,steps){
